@@ -61,17 +61,25 @@ jobs:
     runs-on: ubuntu-latest
     environment: server
     steps:
+      # drone-ssh 用 POSIX sh 跑 script，bash 子串语法（${GITHUB_SHA::7}）不生效，
+      # 所以镜像引用在 runner 侧算好再注入
+      - name: Compute image ref
+        id: img
+        run: echo "image=ghcr.io/${{ github.repository_owner }}/ncm-api:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
       - name: Deploy via SSH (pull new image, recreate container, prune)
         uses: appleboy/ssh-action@v1.2.2
+        env:
+          IMAGE: ${{ steps.img.outputs.image }}
         with:
           host: ${{ secrets.SSH_HOST }}
           port: ${{ secrets.SSH_PORT }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           command_timeout: 10m
+          envs: IMAGE
           script: |
             set -e
-            IMAGE="ghcr.io/${{ github.repository_owner }}/ncm-api:sha-${GITHUB_SHA::7}"
             echo "Deploying $IMAGE"
             docker pull "$IMAGE"
             docker stop ncm-api || true
