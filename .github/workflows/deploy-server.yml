@@ -84,7 +84,7 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           command_timeout: 10m
-          envs: IMAGE,QQ_COOKIE
+          envs: IMAGE,QQ_COOKIE,GLOBAL_AGENT_HTTP_PROXY
           script: |
             set -e
             echo "Deploying $IMAGE"
