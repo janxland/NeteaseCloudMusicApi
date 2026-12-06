@@ -1,0 +1,97 @@
+name: Build & Deploy to Server
+
+# push 到 master 或手动触发：构建 GHCR 镜像 → SSH 部署到 roginx 服务器 → 清理冗余
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# 凭证全部收在 GitHub Environment「server」的 Secrets 里（Settings → Environments → server）：
+#   SSH_HOST / SSH_PORT / SSH_USER / SSH_PRIVATE_KEY（部署专用 ed25519 私钥）
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository_owner }}/ncm-api
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tags }}
+      sha: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: server
+    steps:
+      - name: Deploy via SSH (pull new image, recreate container, prune)
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          port: ${{ secrets.SSH_PORT }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 10m
+          script: |
+            set -e
+            IMAGE="ghcr.io/${{ github.repository_owner }}/ncm-api:sha-${GITHUB_SHA::7}"
+            echo "Deploying $IMAGE"
+            docker pull "$IMAGE"
+            docker stop ncm-api || true
+            docker rm ncm-api || true
+            docker run -d --name ncm-api \
+              --restart always \
+              -p 127.0.0.1:3000:3000 \
+              -v /www/wwwroot/ncm-share:/data \
+              "$IMAGE"
+            # 等健康检查通过（HEALTHCHECK start-period 15s + 30s 间隔）
+            for i in $(seq 1 12); do
+              status=$(docker inspect ncm-api --format '{{.State.Health.Status}}' 2>/dev/null || echo starting)
+              echo "health[$i]: $status"
+              [ "$status" = "healthy" ] && break
+              sleep 5
+            done
+            [ "$status" = "healthy" ] || { docker logs --tail 40 ncm-api; exit 1; }
+            # 清理冗余：悬空镜像 + 本镜像旧版本
+            docker image prune -f
+            docker images "ghcr.io/${{ github.repository_owner }}/ncm-api" --format '{{.ID}} {{.Tag}}' \
+              | grep -v "$IMAGE" | grep -v '<none>' | awk '{print $3}' \
+              | xargs -r docker rmi || true
+            echo "Deploy done: $(docker ps --filter name=ncm-api --format '{{.Image}} {{.Status}}')"

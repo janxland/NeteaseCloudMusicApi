@@ -241,11 +241,14 @@ const buildApp = async () => {
   // 解灰：惰性加载 + 必须兜底（原 .then 无 catch 会冒泡成 unhandledRejection）
   // 源分组只按一条硬规则：https=true 的分支必须只含「能回 https 直链」的源，
   // 否则浏览器端会因混合内容直接不放行。实测（30 首付费独占灰歌 / 生产网络）：
-  //   pyncmd 30/30 且全 https 320k；bodian、kuwo、qq 只回 http（kuwo 还只有 64k）
+  //   pyncmd 30/30 且全 https 320k；kuwo 只回 http 64k
+  //   bodian 回 http，但其 CDN（*.kuwo.cn）实测支持 https 直连 → 前端 toHttps
+  //   升级后可用，2026-12-06 起加入 extended（pyncmd 上游 GD Studio 曾全球 503，
+  //   单源分组直接 502，双源互为兜底）
   //   qq / kugou / bilibili / migu / joox 在生产网络 0/30，纯刷错误日志
   const UNBLOCK_SOURCES = {
     basic: ['pyncmd', 'bodian', 'kuwo'],
-    extended: ['pyncmd'],
+    extended: ['pyncmd', 'bodian'],
   }
   let unblockMatcher: any = null
   const serveUnblock = async (req: FastifyRequest, reply: FastifyReply) => {
