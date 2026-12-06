@@ -241,13 +241,18 @@ const buildApp = async () => {
   // 解灰：惰性加载 + 必须兜底（原 .then 无 catch 会冒泡成 unhandledRejection）
   // 源分组只按一条硬规则：https=true 的分支必须只含「能回 https 直链」的源，
   // 否则浏览器端会因混合内容直接不放行。实测（30 首付费独占灰歌 / 生产网络）：
-  //   pyncmd 30/30 且全 https 320k；kuwo 只回 http 64k
+  //   pyncmd 30/30 且全 https 320k（2026-12-06 起上游 GD Studio 全球 503 宕机，
+  //   恢复后自动回归；bodian 为本地 IP 可用、服务器 IP 被 bd-api 拒的兜底）
   //   bodian 回 http，但其 CDN（*.kuwo.cn）实测支持 https 直连 → 前端 toHttps
-  //   升级后可用，2026-12-06 起加入 extended（pyncmd 上游 GD Studio 曾全球 503，
-  //   单源分组直接 502，双源互为兜底）
-  //   qq / kugou / bilibili / migu / joox 在生产网络 0/30，纯刷错误日志
+  //   升级后可用，2026-12-06 起加入 extended（pyncmd 单源分组直接 502，双源互为兜底）
+  //   kuwo：2026-12-06 移除 —— 对所有歌曲只回 16009 字节全零静音占位 MPEG，
+  //   播放器报「该资源暂时无法播放」并进入换源重试死循环，纯负价值
+  //   qq：qqmusic_key（绿钻）本地实测有效可取直链，但服务器（香港出口）被
+  //   风控（Login 104400 / 取链 No audioData），接入需服务器具备大陆出口；
+  //   cookie 已存 GitHub Environment Secret QQ_COOKIE，启用时加进源列表即可
+  //   kugou / bilibili / migu / joox 在生产网络 0/30，纯刷错误日志
   const UNBLOCK_SOURCES = {
-    basic: ['pyncmd', 'bodian', 'kuwo'],
+    basic: ['pyncmd', 'bodian'],
     extended: ['pyncmd', 'bodian'],
   }
   let unblockMatcher: any = null

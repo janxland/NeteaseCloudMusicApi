@@ -71,13 +71,16 @@ jobs:
         uses: appleboy/ssh-action@v1.2.2
         env:
           IMAGE: ${{ steps.img.outputs.image }}
+          # QQ 音乐绿钻 cookie，注入容器供解灰 qq provider 使用（qq provider 自带
+          # musickey 过期自动续期）。secret 未设置时注入空串，provider 视为无凭据。
+          QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
         with:
           host: ${{ secrets.SSH_HOST }}
           port: ${{ secrets.SSH_PORT }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           command_timeout: 10m
-          envs: IMAGE
+          envs: IMAGE,QQ_COOKIE
           script: |
             set -e
             echo "Deploying $IMAGE"
@@ -88,6 +91,7 @@ jobs:
               --restart always \
               -p 127.0.0.1:3000:3000 \
               -v /www/wwwroot/ncm-share:/data \
+              -e QQ_COOKIE="$QQ_COOKIE" \
               "$IMAGE"
             # 等健康检查通过（HEALTHCHECK start-period 15s + 30s 间隔）
             for i in $(seq 1 12); do
