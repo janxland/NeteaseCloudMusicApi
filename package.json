@@ -77,6 +77,7 @@
     "@unblockneteasemusic/server": "^0.29.0",
     "axios": "^1.2.2",
     "fastify": "^5.12.5",
+    "global-agent": "^4.1.8",
     "md5": "^2.3.0",
     "music-metadata": "^7.5.3",
     "pac-proxy-agent": "^5.0.0",

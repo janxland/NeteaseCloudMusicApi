@@ -74,6 +74,10 @@ jobs:
           # QQ 音乐绿钻 cookie，注入容器供解灰 qq provider 使用（qq provider 自带
           # musickey 过期自动续期）。secret 未设置时注入空串，provider 视为无凭据。
           QQ_COOKIE: ${{ secrets.QQ_COOKIE }}
+          # 出站代理（QQ 大陆出口分流）：宿主机 mihomo 监听 docker 网桥网关，
+          # 规则 *.qq.com → 量芯云大陆出口 gost，其余 DIRECT。unset 时 app.ts 跳过
+          # global-agent bootstrap，全部直连（行为同旧版）。
+          GLOBAL_AGENT_HTTP_PROXY: ${{ secrets.GLOBAL_AGENT_HTTP_PROXY || 'http://172.17.0.1:7899' }}
         with:
           host: ${{ secrets.SSH_HOST }}
           port: ${{ secrets.SSH_PORT }}
@@ -93,6 +97,7 @@ jobs:
               -v /www/wwwroot/ncm-share:/data \
               -v /www/wwwlogs:/logs:ro \
               -e QQ_COOKIE="$QQ_COOKIE" \
+              -e GLOBAL_AGENT_HTTP_PROXY="$GLOBAL_AGENT_HTTP_PROXY" \
               "$IMAGE"
             # 等健康检查通过（HEALTHCHECK start-period 15s + 30s 间隔）
             for i in $(seq 1 12); do

@@ -2,6 +2,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+// QQ 解灰大陆出口分流（2026-12-06）：QQ 按「请求源 IP」风控，境外机房 IP 拿不到音频直链
+// （实测 HK 服务器 No audioData / 大陆家宽 OK）。容器出站统一经宿主机 mihomo
+// （GLOBAL_AGENT_HTTP_PROXY，规则：*.qq.com → 大陆出口 gost，其余 DIRECT），
+// global-agent 钩住原生 http/https，unblock 包无感知。不设该 env 时零开销直连。
+if (process.env.GLOBAL_AGENT_HTTP_PROXY) {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  require('global-agent/bootstrap')
+}
+
 import Fastify, { FastifyReply, FastifyRequest } from 'fastify'
 import type { FastifyServerOptions } from 'fastify'
 import formbody from '@fastify/formbody'
@@ -337,8 +346,12 @@ const buildApp = async () => {
           hasRefreshToken: /qqrefresh_token=/.test(qqCookie),
         },
         networkReachable: qqNet,
-        // 服务器（香港出口）被 QQ 风控：凭据可用性依赖大陆出口，见 UNBLOCK_SOURCES 注释
-        note: qqCookie ? '凭据已保存；服务器出口被 QQ 风控，暂不能在服务端解灰使用' : null,
+        // 大陆出口分流已接通时凭据实际可用（Mac 家宽 gost 出口）；关机时自动回落兜底源
+        note: qqCookie
+          ? process.env.GLOBAL_AGENT_HTTP_PROXY
+            ? '凭据已保存；大陆出口分流已接通（Mac 家宽 gost），Mac 关机时自动回落兜底源'
+            : '凭据已保存；未接大陆出口分流，机房 IP 被 QQ 风控'
+          : null,
       },
       llmRelay: llm,
       visitors: collectVisitors(),
@@ -357,13 +370,16 @@ const buildApp = async () => {
   //   升级后可用，2026-12-06 起加入 extended（pyncmd 单源分组直接 502，双源互为兜底）
   //   kuwo：2026-12-06 移除 —— 对所有歌曲只回 16009 字节全零静音占位 MPEG，
   //   播放器报「该资源暂时无法播放」并进入换源重试死循环，纯负价值
-  //   qq：qqmusic_key（绿钻）本地实测有效可取直链，但服务器（香港出口）被
-  //   风控（Login 104400 / 取链 No audioData），接入需服务器具备大陆出口；
-  //   cookie 已存 GitHub Environment Secret QQ_COOKIE，启用时加进源列表即可
+  //   qq：qqmusic_key（绿钻）实测可取直链。QQ 风控按机房 IP 拒 VkeyServer
+  //   （香港 No audioData、量芯云广州 search 2001——机房 IP 全灭，家宽 OK），
+  //   2026-12-06 起容器出站经宿主机 mihomo 分流（GLOBAL_AGENT_HTTP_PROXY）：
+  //   *.qq.com → Mac 家宽出口 gost（Tailscale 100.65.211.7:18099），其余 DIRECT；
+  //   Mac 关机时 qq 失败自动回落 bodian，无害。注意 search 接口有按账号频控
+  //   （约每 2 次拦 1 次），正常点播频率下无感，解灰失败自动走兜底源
   //   kugou / bilibili / migu / joox 在生产网络 0/30，纯刷错误日志
   const UNBLOCK_SOURCES = {
-    basic: ['pyncmd', 'bodian'],
-    extended: ['pyncmd', 'bodian'],
+    basic: ['pyncmd', 'qq', 'bodian'],
+    extended: ['pyncmd', 'qq'],
   }
   let unblockMatcher: any = null
   const serveUnblock = async (req: FastifyRequest, reply: FastifyReply) => {
