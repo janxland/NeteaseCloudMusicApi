@@ -89,9 +89,11 @@ jobs:
               sleep 5
             done
             [ "$status" = "healthy" ] || { docker logs --tail 40 ncm-api; exit 1; }
-            # 清理冗余：悬空镜像 + 本镜像旧版本
+            # 清理冗余：悬空镜像 + 本仓库其余旧版本镜像（保留运行中这一个）
             docker image prune -f
-            docker images "ghcr.io/${{ github.repository_owner }}/ncm-api" --format '{{.ID}} {{.Tag}}' \
-              | grep -v "$IMAGE" | grep -v '<none>' | awk '{print $3}' \
-              | xargs -r docker rmi || true
+            RUNNING_ID=$(docker inspect ncm-api --format '{{.Image}}')
+            docker images "ghcr.io/${{ github.repository_owner }}/ncm-api" -q | sort -u \
+              | while read -r id; do
+                  [ "$id" != "$RUNNING_ID" ] && docker rmi "$id" || true
+                done
             echo "Deploy done: $(docker ps --filter name=ncm-api --format '{{.Image}} {{.Status}}')"
