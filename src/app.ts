@@ -238,6 +238,116 @@ const buildApp = async () => {
     })
   })
 
+  // 站点状态总览：博客 about 页状态卡的数据源（公开、只聚合、不回显任何凭据）。
+  // 四块：网易云凭据（user/account 只读校验，天然安全）、QQ 绿钻凭据（env 存在性 +
+  // 网络可达性；刻意不做 Login 鉴权探测——它会轮换 musickey，探测一次就打断
+  // unblock provider 的会话）、大模型中转站（xqjn.top /llm/ nginx 链路）、
+  // 访客（www 站 nginx 日志聚合）。整体 5 分钟缓存，about 页每个访客一击落缓存。
+  const STATUS_TTL_MS = 5 * 60 * 1000
+  type StatusOverview = Record<string, unknown>
+  let statusCache: { at: number; body: StatusOverview } | null = null
+
+  const checkNeteaseAlive = async (): Promise<boolean | null> => {
+    const entry = credentialStore.read()
+    if (!entry) return null
+    try {
+      const { body } = await userAccountModule({ cookie: cookieToJson(entry.cookie) }, upstream)
+      return Boolean(body && body.profile && body.profile.userId)
+    } catch {
+      return false
+    }
+  }
+
+  const checkLlmRelay = async () => {
+    const started = Date.now()
+    try {
+      // 中转站自带来源白名单(403)/签名门禁(401)：能应答 4xx 即 nginx+lua 链路存活
+      const res = await fetch('https://xqjn.top/llm/v1/models', {
+        method: 'GET',
+        signal: AbortSignal.timeout(8000),
+      })
+      return { alive: res.status < 500, latencyMs: Date.now() - started, httpStatus: res.status }
+    } catch {
+      return { alive: false, latencyMs: Date.now() - started, httpStatus: null }
+    }
+  }
+
+  const probeQqNetwork = async () => {
+    try {
+      const res = await fetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(8000),
+      })
+      return res.status < 500
+    } catch {
+      return false
+    }
+  }
+
+  const collectVisitors = () => {
+    // 容器只读挂载 /www/wwwlogs:/logs；www 站日志按天轮转 www.roginx.ink.log[.YYYYMMDD]
+    const readIps = (file: string) => {
+      let pv = 0
+      const ips = new Set<string>()
+      try {
+        for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+          if (!line) continue
+          pv++
+          const sp = line.indexOf(' ')
+          if (sp > 0) ips.add(line.slice(0, sp))
+        }
+      } catch {
+        /* 文件不存在（日志未轮转/越界日期）视为 0 */
+      }
+      return { pv, ips }
+    }
+    const today = readIps('/logs/www.roginx.ink.log')
+    const weekIps = new Set(today.ips)
+    let weekPv = today.pv
+    for (let i = 1; i <= 6; i++) {
+      const ymd = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10).replace(/-/g, '')
+      const part = readIps(`/logs/www.roginx.ink.log.${ymd}`)
+      weekPv += part.pv
+      for (const ip of part.ips) weekIps.add(ip)
+    }
+    return { todayPv: today.pv, todayUv: today.ips.size, weekPv, weekUv: weekIps.size }
+  }
+
+  app.get('/status/overview', async (_req, reply) => {
+    if (statusCache && Date.now() - statusCache.at < STATUS_TTL_MS) {
+      reply.send(statusCache.body)
+      return
+    }
+    const [neteaseAlive, llm, qqNet] = await Promise.all([checkNeteaseAlive(), checkLlmRelay(), probeQqNetwork()])
+    const entry = credentialStore.read()
+    const qqCookie = process.env.QQ_COOKIE || ''
+    const body: StatusOverview = {
+      netease: {
+        present: Boolean(entry),
+        alive: neteaseAlive,
+        ageHours: entry ? Math.round(((Date.now() - Date.parse(entry.updatedAt || '')) / 3.6e6) * 10) / 10 : null,
+      },
+      qq: {
+        present: Boolean(qqCookie),
+        fields: {
+          uin: /(?:^|;\s*)uin=(\d+)/.exec(qqCookie)?.[1] ?? null,
+          hasMusicKey: /qqmusic_key=/.test(qqCookie),
+          hasRefreshToken: /qqrefresh_token=/.test(qqCookie),
+        },
+        networkReachable: qqNet,
+        // 服务器（香港出口）被 QQ 风控：凭据可用性依赖大陆出口，见 UNBLOCK_SOURCES 注释
+        note: qqCookie ? '凭据已保存；服务器出口被 QQ 风控，暂不能在服务端解灰使用' : null,
+      },
+      llmRelay: llm,
+      visitors: collectVisitors(),
+      generatedAt: new Date().toISOString(),
+    }
+    statusCache = { at: Date.now(), body }
+    reply.send(body)
+  })
+
   // 解灰：惰性加载 + 必须兜底（原 .then 无 catch 会冒泡成 unhandledRejection）
   // 源分组只按一条硬规则：https=true 的分支必须只含「能回 https 直链」的源，
   // 否则浏览器端会因混合内容直接不放行。实测（30 首付费独占灰歌 / 生产网络）：

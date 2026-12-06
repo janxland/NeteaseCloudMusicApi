@@ -91,6 +91,7 @@ jobs:
               --restart always \
               -p 127.0.0.1:3000:3000 \
               -v /www/wwwroot/ncm-share:/data \
+              -v /www/wwwlogs:/logs:ro \
               -e QQ_COOKIE="$QQ_COOKIE" \
               "$IMAGE"
             # 等健康检查通过（HEALTHCHECK start-period 15s + 30s 间隔）
